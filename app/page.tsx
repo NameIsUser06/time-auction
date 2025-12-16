@@ -1,65 +1,198 @@
-import Image from "next/image";
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+
+import DevilButton from "@/app/components/DevilButton";
+import DevilTimer from "@/app/components/DevilTimer";
+import DevilStatus from "@/app/components/DevilStatus";
+import DigitalClock from "@/app/components/DigitalClock";
+import HoldOverlay from "@/app/components/HoldOverlay";
+import ScanlineOverlay from "@/app/components/ScanlineOverlay";
+import { RoundPhase } from "@/app/types/Round";
+
+const DECISION_TIME = 7;
+const PLAYER_TIME = 300; // 5분
 
 export default function Home() {
+  const [round, setRound] = useState(1);
+  const [phase, setPhase] = useState<RoundPhase>("READY");
+
+  /** DECISION */
+  const [decisionTime, setDecisionTime] = useState(DECISION_TIME);
+  const holdingRef = useRef(false); // 🔥 핵심: effect 재실행 방지용
+
+  /** PLAYER */
+  const [isJoined, setIsJoined] = useState(false);
+  const [playerMs, setPlayerMs] = useState(PLAYER_TIME * 1000); // ms 단위로 관리
+  const [isHolding, setIsHolding] = useState(false);
+  const isTimeRunning =
+    phase === "ACTIVE" && isJoined && isHolding;
+
+  // ACTIVE 타이머용 RAF
+  const activeRafRef = useRef<number | null>(null);
+  const activeLastTsRef = useRef<number | null>(null);
+
+  /* =========================
+     DECISION TIMER (7초)
+     버튼과 완전히 분리
+  ========================= */
+  useEffect(() => {
+    if (phase !== "DECISION") return;
+
+    setDecisionTime(DECISION_TIME);
+    setIsJoined(false);
+
+    const timer = setInterval(() => {
+      setDecisionTime((t) => {
+        if (t <= 1) {
+          clearInterval(timer);
+
+          // ✅ 7초 종료 시점 스냅샷 판단
+          setIsJoined(holdingRef.current);
+
+          // 자동 ACTIVE 진입
+          setPhase("ACTIVE");
+          return 0;
+        }
+        return t - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [phase]);
+
+  /* =========================
+     ACTIVE: 개인 시간 감소 (ms 단위, HOLD 중에만)
+  ========================= */
+  useEffect(() => {
+    const shouldRun = phase === "ACTIVE" && isJoined && isHolding;
+    if (!shouldRun) {
+      if (activeRafRef.current) {
+        cancelAnimationFrame(activeRafRef.current);
+        activeRafRef.current = null;
+      }
+      activeLastTsRef.current = null;
+      return;
+    }
+
+    const loop = (now: number) => {
+      if (activeLastTsRef.current == null) {
+        activeLastTsRef.current = now;
+      }
+      const delta = now - activeLastTsRef.current;
+      activeLastTsRef.current = now;
+
+      setPlayerMs((prev) => {
+        if (prev <= 0) {
+          // 이미 끝난 상태
+          return 0;
+        }
+        const next = Math.max(prev - delta, 0);
+        if (next <= 0) {
+          setPhase("END");
+        }
+        return next;
+      });
+
+      activeRafRef.current = requestAnimationFrame(loop);
+    };
+
+    activeRafRef.current = requestAnimationFrame(loop);
+
+    return () => {
+      if (activeRafRef.current) {
+        cancelAnimationFrame(activeRafRef.current);
+        activeRafRef.current = null;
+      }
+      activeLastTsRef.current = null;
+    };
+  }, [phase, isJoined, isHolding]);
+
+  /* =========================
+     버튼 이벤트
+  ========================= */
+  const onHoldStart = () => {
+    holdingRef.current = true;
+    setIsHolding(true);
+  };
+
+  const onHoldEnd = () => {
+    holdingRef.current = false;
+    setIsHolding(false);
+  };
+
+  /* =========================
+     READY → DECISION
+  ========================= */
+  const startRound = () => {
+    setPlayerMs(PLAYER_TIME * 1000);
+    setPhase("DECISION");
+  };
+
+  /* =========================
+     화면용 타이머 선택
+  ========================= */
+  const playerSeconds = Math.floor(playerMs / 1000);
+
+  const timerTotal =
+    phase === "DECISION" ? DECISION_TIME : PLAYER_TIME;
+
+  const timerRemaining =
+    phase === "DECISION" ? decisionTime : playerSeconds;
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <main className="min-h-screen flex items-center justify-center">
+      <div className="w-[420px] h-[720px] flex flex-col items-center justify-between py-14">
+
+        <DevilStatus round={round} phase={phase} />
+
+        <ScanlineOverlay active={isHolding && phase === "ACTIVE"} />
+
+        <DigitalClock
+          baseMs={
+            phase === "DECISION"
+              ? decisionTime * 1000
+              : playerMs
+          }
+          running={isTimeRunning}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+
+
+
+        <DevilTimer
+          total={timerTotal}
+          remaining={timerRemaining}
+          dim={phase === "END" || (phase === "ACTIVE" && !isJoined)}
+        />
+
+        <DevilButton
+          phase={phase}
+          enabled={
+            phase === "DECISION" || (phase === "ACTIVE" && isJoined)
+          }
+          onHoldStart={onHoldStart}
+          onHoldEnd={onHoldEnd}
+          isHolding={isHolding}
+        />
+
+        {phase === "READY" && (
+          <button
+            onClick={startRound}
+            className="text-xs tracking-widest text-gray-500"
           >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+            START ROUND →
+          </button>
+        )}
+
+        <HoldOverlay active={isHolding && phase === "ACTIVE"} />
+
+        {phase === "ACTIVE" && !isJoined && (
+          <div className="text-xs tracking-widest text-gray-500">
+            NOT JOINED – WAITING
+          </div>
+        )}
+
+      </div>
+    </main>
   );
 }
